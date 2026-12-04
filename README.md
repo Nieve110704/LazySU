@@ -52,8 +52,8 @@ Actions → **Build LazySU LKM** → Run workflow，可选 `arch=arm64` / `x86_6
 
 1. 卸载旧管理器；
 2. 安装 `LazySU_v91.78.apk`；
-3. LazySU → 安装 → **Use local LKM file**；
-4. 选对应 KMI 的 `*_kernelsu.ko` + 本机 `boot.img`/`init_boot.img`；
+3. **已有 root**：LazySU → 安装 → **Direct install (Recommended)**，会自动用 APK 内置的、匹配当前 KMI 的 LKM；
+4. **首次/无 root**：LazySU → 安装 → **Use local LKM file**，选对应 KMI 的 `*_kernelsu.ko` + 本机 `boot.img`/`init_boot.img`；
 5. fastboot 刷入 patched image；
 6. 重启。
 
