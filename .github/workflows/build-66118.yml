@@ -37,6 +37,7 @@ jobs:
           scripts/config --file /tmp/kdir118/.config -d LOCALVERSION_AUTO
           make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 modules_prepare
+          cp /opt/ddk/kdir/android15-6.6/Module.symvers /tmp/kdir118/Module.symvers
           make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 security/selinux/built-in.a
 
           echo "=== Build LazySU module ==="
