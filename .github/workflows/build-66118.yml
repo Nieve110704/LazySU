@@ -1,0 +1,63 @@
+name: Build LazySU 6.6.118 LKM
+
+on:
+  workflow_dispatch:
+
+env:
+  PACKAGE_NAME: com.lazysu.yydsnb
+  EXPECTED_SIZE: '0x371'
+  EXPECTED_HASH: ad24095bdf74baa4de5eae93f782a9d32c9eda4edc751694af433ec1fefac5cf
+  KSU_VERSION_CODE: '91078'
+  DEVICE_VERMAGIC: 6.6.118-android15-8-g0908354dac10-ab16143355-4k
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build 6.6.118 kernelsu.ko
+        run: |
+          set -euo pipefail
+          echo "=== Fetch Android GKI 6.6.118 source ==="
+          mkdir -p /tmp/gki118 /tmp/kdir118
+          curl -L --retry 8 --retry-delay 3 \
+            "https://android.googlesource.com/kernel/common/+archive/refs/tags/android15-6.6.118_r00.tar.gz" \
+            -o /tmp/gki118.tar.gz
+          tar -xzf /tmp/gki118.tar.gz -C /tmp/gki118
+
+          echo "=== Configure GKI 6.6.118 ==="
+          cd /tmp/gki118
+          make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          scripts/config --file /tmp/kdir118/.config \
+            --set-str LOCALVERSION "-android15-8-g0908354dac10-ab16143355-4k"
+          scripts/config --file /tmp/kdir118/.config -d LOCALVERSION_AUTO
+          make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 modules_prepare
+          make O=/tmp/kdir118 ARCH=arm64 LLVM=1 LLVM_IAS=1 security/selinux/built-in.a
+
+          echo "=== Build LazySU module ==="
+          cd "$GITHUB_WORKSPACE/kernel"
+          make -C /tmp/kdir118 M="$GITHUB_WORKSPACE/kernel" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            CONFIG_KSU=m CONFIG_KPM=y \
+            KSU_PACKAGE_NAME="$PACKAGE_NAME" \
+            KSU_EXPECTED_SIZE="$EXPECTED_SIZE" \
+            KSU_EXPECTED_HASH="$EXPECTED_HASH" \
+            KSU_VERSION="$KSU_VERSION_CODE" \
+            KSU_BUILD_REF=release
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp kernelsu.ko "$GITHUB_WORKSPACE/out/android15-6.6.118_kernelsu.ko"
+          llvm-strip -d "$GITHUB_WORKSPACE/out/android15-6.6.118_kernelsu.ko"
+          echo "=== vermagic ==="
+          llvm-objdump -s -j .modinfo "$GITHUB_WORKSPACE/out/android15-6.6.118_kernelsu.ko" | head -30 || true
+          strings "$GITHUB_WORKSPACE/out/android15-6.6.118_kernelsu.ko" | grep -E '^vermagic=|6\.6\.118' || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lazysu-android15-6.6.118-arm64
+          path: out/android15-6.6.118_kernelsu.ko
+          if-no-files-found: error
