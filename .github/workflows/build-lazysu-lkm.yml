@@ -1,0 +1,135 @@
+name: Build LazySU LKM
+
+# Builds LazySU kernelsu.ko for every current GKI KMI.
+# The resulting .ko is pre-authorized for the LazySU manager:
+#   package : com.lazysu.yydsnb
+#   cert    : lazysu-cert.der (0x371 bytes)
+#   sha256  : ad24095bdf74baa4de5eae93f782a9d32c9eda4edc751694af433ec1fefac5cf
+#
+# Run this workflow manually from the Actions tab, or push a tag.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'lazysu-*'
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_NAME: com.lazysu.yydsnb
+  EXPECTED_SIZE: '0x371'
+  EXPECTED_HASH: ad24095bdf74baa4de5eae93f782a9d32c9eda4edc751694af433ec1fefac5cf
+  KSU_VERSION_CODE: '91078'
+  DDK_RELEASE: '20260828'
+
+jobs:
+  aarch64:
+    name: arm64 ${{ matrix.kmi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kmi:
+          - android12-5.10
+          - android13-5.10
+          - android13-5.15
+          - android14-5.15
+          - android14-6.1
+          - android15-6.6
+          - android16-6.12
+          - android17-6.18
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build kernelsu.ko
+        env:
+          KMI: ${{ matrix.kmi }}
+        run: |
+          set -euo pipefail
+          cd kernel
+          echo "=== LazySU LKM: $KMI (arm64) ==="
+          CONFIG_KSU=m CONFIG_KPM=y CC=clang make \
+            KSU_PACKAGE_NAME="$PACKAGE_NAME" \
+            KSU_EXPECTED_SIZE="$EXPECTED_SIZE" \
+            KSU_EXPECTED_HASH="$EXPECTED_HASH" \
+            KSU_VERSION="$KSU_VERSION_CODE" \
+            KSU_BUILD_REF=release
+          mkdir -p "$GITHUB_WORKSPACE/out/aarch64"
+          cp kernelsu.ko "$GITHUB_WORKSPACE/out/aarch64/${KMI}_kernelsu.ko"
+          llvm-strip -d "$GITHUB_WORKSPACE/out/aarch64/${KMI}_kernelsu.ko"
+          ls -l "$GITHUB_WORKSPACE/out/aarch64/${KMI}_kernelsu.ko"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lazysu-${{ matrix.kmi }}-arm64
+          path: out/aarch64/${{ matrix.kmi }}_kernelsu.ko
+          if-no-files-found: error
+
+  x86_64:
+    name: x86_64 ${{ matrix.kmi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kmi:
+          - android12-5.10
+          - android13-5.10
+          - android13-5.15
+          - android14-5.15
+          - android14-6.1
+          - android15-6.6
+          - android16-6.12
+          - android17-6.18
+    container:
+      image: ghcr.io/ylarod/ddk-min:${{ matrix.kmi }}-20260828
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build kernelsu.ko
+        env:
+          KMI: ${{ matrix.kmi }}
+        run: |
+          set -euo pipefail
+          cd kernel
+          make clean || true
+          echo "=== LazySU LKM: $KMI (x86_64) ==="
+          mkdir -p /opt/ddk/kdir-x64
+          unset ARCH CROSS_COMPILE
+          export ARCH=x86_64
+          KDIR="/opt/ddk/kdir-x64/$KMI"
+          export KDIR
+          pushd "/opt/ddk/src/$KMI"
+          MODPOST=scripts/mod/modpost.c
+          sed -i -E 's/^([[:space:]]*)check_exports\(mod\);/\1\/\/ check_exports(mod);/' "$MODPOST"
+          sed -i -E 's/^([[:space:]]*)s->module = exp->module;/\1\/\/ s->module = exp->module;/' "$MODPOST"
+          sed -i 's/^static void check_exports(/static void __attribute__((unused)) check_exports(/' "$MODPOST"
+          sed -i 's/__version_ext_names\\") =\\n/__version_ext_names\\") = \\"\\"\\n/' "$MODPOST"
+          make O="$KDIR" gki_defconfig
+          scripts/config --file "$KDIR/.config" -d LTO_CLANG -e LTO_NONE -d LTO_CLANG_THIN -d LTO_CLANG_FULL -d THINLTO
+          if [ "$KMI" = "android16-6.12" ] || [ "$KMI" = "android17-6.18" ]; then
+            scripts/config --file "$KDIR/.config" -e CONFIG_CFI_ICALL_NORMALIZE_INTEGERS
+          fi
+          make O="$KDIR" modules_prepare
+          make O="$KDIR" security/selinux/built-in.a
+          popd
+          MDIR="$(realpath .)"
+          if [ "$KMI" = "android17-6.18" ]; then
+            make -C "$KDIR" M="$MDIR" MO="$MDIR" modules CONFIG_KSU=m CONFIG_KPM=y \
+              KSU_PACKAGE_NAME="$PACKAGE_NAME" KSU_EXPECTED_SIZE="$EXPECTED_SIZE" \
+              KSU_EXPECTED_HASH="$EXPECTED_HASH" KSU_VERSION="$KSU_VERSION_CODE" KSU_BUILD_REF=release
+          else
+            make -C "$KDIR" M="$MDIR" src="$MDIR" modules CONFIG_KSU=m CONFIG_KPM=y \
+              KSU_PACKAGE_NAME="$PACKAGE_NAME" KSU_EXPECTED_SIZE="$EXPECTED_SIZE" \
+              KSU_EXPECTED_HASH="$EXPECTED_HASH" KSU_VERSION="$KSU_VERSION_CODE" KSU_BUILD_REF=release
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/out/x86_64"
+          cp kernelsu.ko "$GITHUB_WORKSPACE/out/x86_64/${KMI}_kernelsu.ko"
+          llvm-strip -d "$GITHUB_WORKSPACE/out/x86_64/${KMI}_kernelsu.ko"
+          ls -l "$GITHUB_WORKSPACE/out/x86_64/${KMI}_kernelsu.ko"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lazysu-${{ matrix.kmi }}-x86_64
+          path: out/x86_64/${{ matrix.kmi }}_kernelsu.ko
+          if-no-files-found: error
